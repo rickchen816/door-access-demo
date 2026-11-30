@@ -225,6 +225,33 @@ label.chip{display:inline-flex;gap:6px;align-items:center;cursor:pointer}
 .fp-thumb .fp-label{font-size:34px}
 .fp-thumb{height:auto;aspect-ratio:1600/960}
 .fp-thumb .fp-svg,.fp-thumb .fp-img{position:absolute;inset:0}
+/* 用平面圖勾選門（發臨時卡） */
+.dp{display:flex;flex-direction:column;gap:8px;margin-top:6px}
+.dp-floors{margin:0}
+.dp-count{display:inline-block;margin-left:4px;padding:0 6px;border-radius:999px;background:var(--accent);color:#fff;font-size:11px;line-height:17px}
+.chip.on .dp-count{background:var(--panel);color:var(--ink)}
+.dp-stage{display:flex;flex-direction:column;gap:8px}
+.dp-bar{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.dp-btns{display:flex;gap:6px}
+.dp-empty{padding:24px;text-align:center;background:var(--bg);border-radius:8px}
+.dp-canvas{touch-action:auto}
+.dp-pin{border:0;background:none;padding:0;font:inherit;text-align:left;touch-action:manipulation}
+.dp-pin .pin-dot{--st:var(--muted);background:var(--panel);box-shadow:0 0 0 2px var(--muted);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:#fff;width:20px;height:20px;border-width:0}
+.dp-pin .pin-tag{border-color:var(--line);color:var(--muted)}
+.dp-pin.picked .pin-dot{background:var(--accent);box-shadow:0 0 0 2px var(--accent),0 0 0 5px var(--accent-soft)}
+.dp-pin.picked .pin-tag{border:2px solid var(--accent);color:var(--ink);background:var(--accent-soft)}
+.dp-pin:hover .pin-tag{border-color:var(--accent)}
+.dp-pin:focus-visible{outline:none}
+.dp-pin:focus-visible .pin-tag{outline:2px solid var(--accent);outline-offset:2px}
+.dp-st{font-weight:500}.dp-st.s-crit{color:var(--crit)}.dp-st.s-warn{color:var(--warn)}.dp-st.s-off{color:var(--muted)}
+.dp-tray{margin-top:0;min-height:0}
+.dp-pick{cursor:pointer;font:inherit;font-size:13px;color:var(--muted);border-color:var(--line)}
+.dp-pick .pin-dot{background:var(--panel);box-shadow:0 0 0 2px var(--muted)}
+.dp-pick.picked{color:var(--ink);border:2px solid var(--accent);background:var(--accent-soft)}
+.dp-pick.picked .pin-dot{background:var(--accent);box-shadow:0 0 0 2px var(--accent)}
+.dp-summary{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:10px 12px;border-radius:8px;background:var(--bg)}
+.dp-sel{background:var(--accent-soft);border-color:var(--accent)}
+.dp-sel span{color:var(--muted);margin-left:2px}
 
 .demo-hint{font-size:13px;line-height:1.7;background:var(--accent-soft);color:var(--ink);padding:10px 12px;border-radius:8px}
 </style>
@@ -819,6 +846,99 @@ const FloorPlans = (() => {
 
   return { svg, html, load, resize, openUpload, removeUpload, title, isMock, setUploaded, hasUpload, uploadInfo, ratio: VH / VW, W, H };
 })();
+
+// 用樓層平面圖勾選門（發臨時卡等地方使用）
+// 用法：DoorPicker.html(已選的門, 'tdoor') 放進畫面 → DoorPicker.wire(容器) 啟動
+// 勾選結果寫在隱藏的 checkbox（name 為傳入的名稱），所以 App.checkedDoors('tdoor') 照樣讀得到
+window.DoorPicker = (() => {
+  const { esc, state, floors, doorState } = App;
+
+  function html(selected = [], name = 'door') {
+    const S = state();
+    const picked = new Set(selected.filter(id => S.doors.some(d => d.id === id)));
+    const first = floors().find(f => S.doors.some(d => d.floor === f && picked.has(d.id))) || floors().find(f => S.doors.some(d => d.floor === f)) || floors()[0];
+    return `<div class="dp" data-dp="${esc(name)}" data-floor="${esc(first || '')}">
+      <div class="dp-hidden" hidden>${S.doors.map(d => `<input type="checkbox" name="${esc(name)}" value="${esc(d.id)}" ${picked.has(d.id) ? 'checked' : ''}>`).join('')}</div>
+      <div class="dp-floors filters" role="tablist" aria-label="選擇樓層"></div>
+      <div class="dp-stage"></div>
+      <div class="dp-summary" aria-live="polite"></div>
+    </div>`;
+  }
+
+  function wire(root = document) {
+    root.querySelectorAll('.dp').forEach(box => {
+      const S = state();
+      const name = box.dataset.dp;
+      const input = id => box.querySelector(`input[name="${CSS.escape(name)}"][value="${CSS.escape(id)}"]`);
+      const isOn = id => !!input(id)?.checked;
+      const set = (id, on) => { const i = input(id); if (i) i.checked = on; };
+      const doorsOn = f => S.doors.filter(d => d.floor === f);
+
+      function render() {
+        const floor = box.dataset.floor;
+        // 樓層按鈕：顯示這層選了幾道
+        box.querySelector('.dp-floors').innerHTML = floors().map(f => {
+          const all = doorsOn(f), n = all.filter(d => isOn(d.id)).length;
+          return `<button type="button" class="chip ${f === floor ? 'on' : ''}" role="tab" aria-selected="${f === floor}" data-dpf="${esc(f)}" ${all.length ? '' : 'disabled title="這層沒有門"'}>${esc(f)}${n ? ` <span class="dp-count">${n}/${all.length}</span>` : ''}</button>`;
+        }).join('');
+
+        const here = doorsOn(floor);
+        const onMap = here.filter(d => d.mapX != null && d.mapY != null);
+        const off = here.filter(d => d.mapX == null || d.mapY == null);
+        const allOn = here.length && here.every(d => isOn(d.id));
+        box.querySelector('.dp-stage').innerHTML = !here.length ? '<div class="sub dp-empty">這一層沒有門</div>' : `
+          <div class="dp-bar">
+            <span class="sub">點平面圖上的門來勾選或取消</span>
+            <span class="dp-btns">
+              <button type="button" class="btn sm" data-dpall="1" ${allOn ? 'disabled' : ''}>這層全選</button>
+              <button type="button" class="btn sm" data-dpall="0" ${here.some(d => isOn(d.id)) ? '' : 'disabled'}>這層取消</button>
+            </span>
+          </div>
+          <div class="plan-canvas dp-canvas" style="padding-top:${FloorPlans.ratio * 100}%">
+            ${FloorPlans.html(floor)}
+            <div class="pins">${onMap.map(d => pin(d, isOn(d.id))).join('')}</div>
+          </div>
+          ${off.length ? `<div class="tray dp-tray"><span class="sub">還沒放到平面圖上的門：</span>${off.map(d => `<button type="button" class="trayitem dp-pick ${isOn(d.id) ? 'picked' : ''}" data-dpd="${esc(d.id)}" aria-pressed="${isOn(d.id)}"><span class="pin-dot" aria-hidden="true"></span><b>${esc(d.id)}</b> ${esc(d.name)}</button>`).join('')}</div>` : ''}`;
+        FloorPlans.load(box);
+
+        // 已選的門（所有樓層），可以直接點掉
+        const sel = S.doors.filter(d => isOn(d.id));
+        box.querySelector('.dp-summary').innerHTML = sel.length
+          ? `<span class="sub">已選 ${sel.length} 道門：</span>${sel.map(d => `<button type="button" class="chip dp-sel" data-dpx="${esc(d.id)}" title="取消 ${esc(d.id)}">${esc(d.floor)} ${esc(d.id)} ${esc(d.name)} <span aria-hidden="true">✕</span></button>`).join('')}
+             <button type="button" class="btn sm" data-dpclear="1">全部取消</button>`
+          : '<span class="sub">還沒選任何門</span>';
+      }
+
+      function pin(d, on) {
+        const [lv, txt] = doorState(d);
+        const side = d.mapX > 72 ? 'left' : 'right';
+        return `<button type="button" class="pin dp-pin lab-${side} ${on ? 'picked' : ''}" data-dpd="${esc(d.id)}" aria-pressed="${on}"
+          style="left:${d.mapX}%;top:${d.mapY}%" title="${esc(`${d.id} ${d.name}｜目前狀態：${txt}`)}">
+          <span class="pin-dot" aria-hidden="true">${on ? '✓' : ''}</span>
+          <span class="pin-tag"><b>${esc(d.id)}</b> ${esc(d.name)}${lv === 'good' ? '' : `<br><span class="dp-st s-${lv}">${esc(txt)}</span>`}</span>
+        </button>`;
+      }
+
+      box.addEventListener('click', e => {
+        const b = e.target.closest('button');
+        if (!b || b.disabled || !box.contains(b)) return;
+        if (b.dataset.dpf) box.dataset.floor = b.dataset.dpf;
+        else if (b.dataset.dpd) set(b.dataset.dpd, !isOn(b.dataset.dpd));
+        else if (b.dataset.dpx) set(b.dataset.dpx, false);
+        else if (b.dataset.dpall) doorsOn(box.dataset.floor).forEach(d => set(d.id, b.dataset.dpall === '1'));
+        else if (b.dataset.dpclear) S.doors.forEach(d => set(d.id, false));
+        else return;
+        const focusKey = b.dataset.dpd ? `[data-dpd="${CSS.escape(b.dataset.dpd)}"]` : b.dataset.dpf ? `[data-dpf="${CSS.escape(b.dataset.dpf)}"]` : null;
+        render();
+        if (focusKey) box.querySelector(focusKey)?.focus();
+        document.getElementById('merr') && (document.getElementById('merr').textContent = '');
+      });
+      render();
+    });
+  }
+
+  return { html, wire };
+})();
 </script>
 <script>// 工作區域：首頁總覽
 // 選「全部」時依樓層列出門的卡片；選單一樓層時，卡片下方多一張平面圖，門的狀態直接顯示在圖上。
@@ -1334,7 +1454,7 @@ const FloorPlans = (() => {
           <div style="display:flex;gap:8px"><input id="tcard" class="f" style="flex:1" value="${esc(t?.card || '')}" placeholder="例如 04:A3:5F:12" autocomplete="off">
           ${S.system.mock ? '<button class="btn" id="tread" type="button">模擬讀卡</button>' : ''}</div></label>
       </div>
-      <div class="sub" style="margin-top:4px">可以進出的門</div>${doorChecklist(t?.doors || [], { name: 'tdoor' })}`, {
+      <div class="sub" style="margin-top:4px">可以進出的門（先選樓層，再點平面圖上的門）</div>${DoorPicker.html(t?.doors || [], 'tdoor')}`, {
       okText: t ? '儲存修改' : '發放', wide: true, onOk: async () => {
         const body = {
           holder: $('#th').value.trim(), purpose: $('#tp').value.trim(), reason: $('#tr').value.trim(), card: $('#tcard').value.trim(),
@@ -1342,7 +1462,7 @@ const FloorPlans = (() => {
         };
         if (!body.holder) modalError('請輸入持卡人');
         if (!body.reason) modalError('請填寫事由');
-        if (!body.doors.length) modalError('請至少勾選一道門');
+        if (!body.doors.length) modalError('請至少在平面圖上選一道門');
         if (!Number.isFinite(body.validFrom) || !Number.isFinite(body.validTo)) modalError('請完整設定開始與結束的日期和時間');
         if (!(body.validTo > body.validFrom)) modalError('結束時間要晚於開始時間');
         if (body.validTo <= Date.now()) modalError('結束時間已經過了');
@@ -1369,7 +1489,7 @@ const FloorPlans = (() => {
     });
     $('#tread')?.addEventListener('click', () => { $('#tcard').value = '04:' + [0, 0, 0].map(() => Math.floor(Math.random() * 256).toString(16).toUpperCase().padStart(2, '0')).join(':'); });
     $('#tcard').addEventListener('keydown', e => { if (e.key === 'Enter') e.preventDefault(); });
-    wireChecklist($('#modal'));
+    DoorPicker.wire($('#modal'));
   }
 
   App.area({
