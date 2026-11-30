@@ -252,6 +252,9 @@ label.chip{display:inline-flex;gap:6px;align-items:center;cursor:pointer}
 .dp-summary{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:10px 12px;border-radius:8px;background:var(--bg)}
 .dp-sel{background:var(--accent-soft);border-color:var(--accent)}
 .dp-sel span{color:var(--muted);margin-left:2px}
+.dp-ro .dp-pin,.dp-ro .dp-pick{cursor:default}
+.dp-ro .dp-pin:hover .pin-tag{border-color:var(--line)}
+.dp-ro .dp-pin.picked:hover .pin-tag{border-color:var(--accent)}
 
 .demo-hint{font-size:13px;line-height:1.7;background:var(--accent-soft);color:var(--ink);padding:10px 12px;border-radius:8px}
 </style>
@@ -848,16 +851,17 @@ const FloorPlans = (() => {
 })();
 
 // 用樓層平面圖勾選門（發臨時卡等地方使用）
-// 用法：DoorPicker.html(已選的門, 'tdoor') 放進畫面 → DoorPicker.wire(容器) 啟動
+// 用法：DoorPicker.html(已選的門, 'tdoor', { disabled }) 放進畫面 → DoorPicker.wire(容器, { onChange }) 啟動
+// disabled：只能看（可以切換樓層），不能勾選
 // 勾選結果寫在隱藏的 checkbox（name 為傳入的名稱），所以 App.checkedDoors('tdoor') 照樣讀得到
 window.DoorPicker = (() => {
   const { esc, state, floors, doorState } = App;
 
-  function html(selected = [], name = 'door') {
+  function html(selected = [], name = 'door', { disabled = false } = {}) {
     const S = state();
     const picked = new Set(selected.filter(id => S.doors.some(d => d.id === id)));
     const first = floors().find(f => S.doors.some(d => d.floor === f && picked.has(d.id))) || floors().find(f => S.doors.some(d => d.floor === f)) || floors()[0];
-    return `<div class="dp" data-dp="${esc(name)}" data-floor="${esc(first || '')}">
+    return `<div class="dp ${disabled ? 'dp-ro' : ''}" data-dp="${esc(name)}" data-floor="${esc(first || '')}" ${disabled ? 'data-ro="1"' : ''}>
       <div class="dp-hidden" hidden>${S.doors.map(d => `<input type="checkbox" name="${esc(name)}" value="${esc(d.id)}" ${picked.has(d.id) ? 'checked' : ''}>`).join('')}</div>
       <div class="dp-floors filters" role="tablist" aria-label="選擇樓層"></div>
       <div class="dp-stage"></div>
@@ -865,9 +869,10 @@ window.DoorPicker = (() => {
     </div>`;
   }
 
-  function wire(root = document) {
+  function wire(root = document, { onChange } = {}) {
     root.querySelectorAll('.dp').forEach(box => {
       const S = state();
+      const ro = !!box.dataset.ro;
       const name = box.dataset.dp;
       const input = id => box.querySelector(`input[name="${CSS.escape(name)}"][value="${CSS.escape(id)}"]`);
       const isOn = id => !!input(id)?.checked;
@@ -888,31 +893,33 @@ window.DoorPicker = (() => {
         const allOn = here.length && here.every(d => isOn(d.id));
         box.querySelector('.dp-stage').innerHTML = !here.length ? '<div class="sub dp-empty">這一層沒有門</div>' : `
           <div class="dp-bar">
-            <span class="sub">點平面圖上的門來勾選或取消</span>
-            <span class="dp-btns">
+            <span class="sub">${ro ? '只能檢視，不能修改' : '點平面圖上的門來勾選或取消'}</span>
+            ${ro ? '' : `<span class="dp-btns">
               <button type="button" class="btn sm" data-dpall="1" ${allOn ? 'disabled' : ''}>這層全選</button>
               <button type="button" class="btn sm" data-dpall="0" ${here.some(d => isOn(d.id)) ? '' : 'disabled'}>這層取消</button>
-            </span>
+            </span>`}
           </div>
           <div class="plan-canvas dp-canvas" style="padding-top:${FloorPlans.ratio * 100}%">
             ${FloorPlans.html(floor)}
             <div class="pins">${onMap.map(d => pin(d, isOn(d.id))).join('')}</div>
           </div>
-          ${off.length ? `<div class="tray dp-tray"><span class="sub">還沒放到平面圖上的門：</span>${off.map(d => `<button type="button" class="trayitem dp-pick ${isOn(d.id) ? 'picked' : ''}" data-dpd="${esc(d.id)}" aria-pressed="${isOn(d.id)}"><span class="pin-dot" aria-hidden="true"></span><b>${esc(d.id)}</b> ${esc(d.name)}</button>`).join('')}</div>` : ''}`;
+          ${off.length ? `<div class="tray dp-tray"><span class="sub">還沒放到平面圖上的門：</span>${off.map(d => `<button type="button" class="trayitem dp-pick ${isOn(d.id) ? 'picked' : ''}" data-dpd="${esc(d.id)}" aria-pressed="${isOn(d.id)}" ${ro ? 'aria-disabled="true"' : ''}><span class="pin-dot" aria-hidden="true"></span><b>${esc(d.id)}</b> ${esc(d.name)}</button>`).join('')}</div>` : ''}`;
         FloorPlans.load(box);
 
         // 已選的門（所有樓層），可以直接點掉
         const sel = S.doors.filter(d => isOn(d.id));
         box.querySelector('.dp-summary').innerHTML = sel.length
-          ? `<span class="sub">已選 ${sel.length} 道門：</span>${sel.map(d => `<button type="button" class="chip dp-sel" data-dpx="${esc(d.id)}" title="取消 ${esc(d.id)}">${esc(d.floor)} ${esc(d.id)} ${esc(d.name)} <span aria-hidden="true">✕</span></button>`).join('')}
-             <button type="button" class="btn sm" data-dpclear="1">全部取消</button>`
+          ? `<span class="sub">已選 ${sel.length} / ${S.doors.length} 道門：</span>${sel.map(d => ro
+              ? `<span class="chip dp-sel">${esc(d.floor)} ${esc(d.id)} ${esc(d.name)}</span>`
+              : `<button type="button" class="chip dp-sel" data-dpx="${esc(d.id)}" title="取消 ${esc(d.id)}">${esc(d.floor)} ${esc(d.id)} ${esc(d.name)} <span aria-hidden="true">✕</span></button>`).join('')}
+             ${ro ? '' : '<button type="button" class="btn sm" data-dpclear="1">全部取消</button>'}`
           : '<span class="sub">還沒選任何門</span>';
       }
 
       function pin(d, on) {
         const [lv, txt] = doorState(d);
         const side = d.mapX > 72 ? 'left' : 'right';
-        return `<button type="button" class="pin dp-pin lab-${side} ${on ? 'picked' : ''}" data-dpd="${esc(d.id)}" aria-pressed="${on}"
+        return `<button type="button" class="pin dp-pin lab-${side} ${on ? 'picked' : ''}" data-dpd="${esc(d.id)}" aria-pressed="${on}" ${ro ? 'aria-disabled="true"' : ''}
           style="left:${d.mapX}%;top:${d.mapY}%" title="${esc(`${d.id} ${d.name}｜目前狀態：${txt}`)}">
           <span class="pin-dot" aria-hidden="true">${on ? '✓' : ''}</span>
           <span class="pin-tag"><b>${esc(d.id)}</b> ${esc(d.name)}${lv === 'good' ? '' : `<br><span class="dp-st s-${lv}">${esc(txt)}</span>`}</span>
@@ -923,6 +930,7 @@ window.DoorPicker = (() => {
         const b = e.target.closest('button');
         if (!b || b.disabled || !box.contains(b)) return;
         if (b.dataset.dpf) box.dataset.floor = b.dataset.dpf;
+        else if (ro) return;
         else if (b.dataset.dpd) set(b.dataset.dpd, !isOn(b.dataset.dpd));
         else if (b.dataset.dpx) set(b.dataset.dpx, false);
         else if (b.dataset.dpall) doorsOn(box.dataset.floor).forEach(d => set(d.id, b.dataset.dpall === '1'));
@@ -930,6 +938,7 @@ window.DoorPicker = (() => {
         else return;
         const focusKey = b.dataset.dpd ? `[data-dpd="${CSS.escape(b.dataset.dpd)}"]` : b.dataset.dpf ? `[data-dpf="${CSS.escape(b.dataset.dpf)}"]` : null;
         render();
+        if (!b.dataset.dpf) onChange?.();
         if (focusKey) box.querySelector(focusKey)?.focus();
         document.getElementById('merr') && (document.getElementById('merr').textContent = '');
       });
@@ -1273,7 +1282,7 @@ window.DoorPicker = (() => {
 // 讀卡新增人員、編輯或換卡、刪除；停用與啟用；設定每個人可以進出哪些門
 'use strict';
 (() => {
-  const { $, $$, esc, state, can, api, act, toast, ask, mustConfirm, openModal, modalError, confirmModal, doorChecklist, wireChecklist, checkedDoors, lockNote, doorLabel } = App;
+  const { $, $$, esc, state, can, api, act, toast, ask, mustConfirm, openModal, modalError, confirmModal, checkedDoors, lockNote, doorLabel } = App;
   const doorList = ids => ids.length ? ids.map(id => `${id} ${doorLabel(id)}`).join('、') : '（沒有勾選任何門）';
   let cur = null, search = '', dirty = false;
 
@@ -1290,7 +1299,7 @@ window.DoorPicker = (() => {
   function addModal() {
     openModal('新增人員（讀卡）', `<div class="form">${cardField()}
       <label for="pn">姓名<input id="pn"></label><label for="pd">部門<input id="pd"></label></div>
-      <div class="sub" style="margin-top:4px">可以進出的門（之後也能再改）</div>${doorChecklist([], { name: 'newdoor' })}`, {
+      <div class="sub" style="margin-top:4px">可以進出的門（之後也能再改）</div>${DoorPicker.html([], 'newdoor')}`, {
       okText: '新增', wide: true, onOk: async () => {
         const body = { card: $('#pc').value.trim(), name: $('#pn').value.trim(), dept: $('#pd').value.trim(), doors: checkedDoors('newdoor') };
         if (!body.card) modalError('請先讀卡或輸入卡號');
@@ -1302,7 +1311,7 @@ window.DoorPicker = (() => {
         return `已新增 ${body.name}${body.doors.length ? `，可開 ${body.doors.length} 道門` : '，請記得設定可以進出的門'}`;
       }
     });
-    wireCard(); wireChecklist($('#modal'));
+    wireCard(); DoorPicker.wire($('#modal'));
     $('#pc').focus();
   }
 
@@ -1360,8 +1369,8 @@ window.DoorPicker = (() => {
           <div class="sub">卡號 <span class="mono">${esc(p.card)}</span> · 來源：${esc(p.source)}${p.empNo ? ` · 員工編號 ${esc(p.empNo)}` : ''}</div>
           ${p.fromAttendance ? '<div class="sub">姓名與卡號由考勤系統同步，要修改請在考勤系統改；這裡只設定門的權限。</div>' : ''}
           ${p.active ? '' : lockNote('這張卡已停用，所有門都打不開。重新啟用後會恢復下面勾選的權限。')}
-          <h3 class="subhead">可以進出的門 <span class="sub" id="pcount"></span></h3>
-          ${doorChecklist(p.doors, { disabled: !editPeople || !p.active, name: 'pdoor' })}
+          <h3 class="subhead">可以進出的門 <span class="sub">（先選樓層，再點平面圖上的門）</span></h3>
+          ${DoorPicker.html(p.doors, 'pdoor', { disabled: !editPeople || !p.active })}
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
             <button class="btn primary" id="save" ${editPeople && p.active ? '' : 'disabled'}>儲存權限並更新到把手</button>
             <button class="btn" id="undo" ${editPeople && p.active ? '' : 'disabled'}>還原</button>
@@ -1390,12 +1399,8 @@ window.DoorPicker = (() => {
       $('#add').onclick = addModal;
       if (!p) return;
 
-      const count = () => { $('#pcount').textContent = `（已勾 ${checkedDoors('pdoor').length} / ${S.doors.length}）`; };
-      const markDirty = () => { dirty = true; $('#dirty').textContent = '有尚未儲存的修改'; count(); };
-      wireChecklist($('#pcard'));
-      $$('#pcard input[name="pdoor"]').forEach(i => i.addEventListener('change', markDirty));
-      $$('#pcard [data-floor-all], #pcard [data-floor-none]').forEach(b => b.addEventListener('click', markDirty));
-      count();
+      const markDirty = () => { dirty = true; $('#dirty').textContent = '有尚未儲存的修改'; };
+      DoorPicker.wire($('#pcard'), { onChange: markDirty });
 
       $('#save').onclick = async () => {
         const next = checkedDoors('pdoor');
@@ -1426,7 +1431,7 @@ window.DoorPicker = (() => {
 // 發放、修改臨時卡；有效時間可設定到「幾月幾號幾點幾分」；提前收回
 'use strict';
 (() => {
-  const { $, $$, esc, MIN, H, fmtFull, toLocalInput, state, can, doorLabel, api, openModal, modalError, mustConfirm, confirmModal, toast, doorChecklist, wireChecklist, checkedDoors, lockNote } = App;
+  const { $, $$, esc, MIN, H, fmtFull, toLocalInput, state, can, doorLabel, api, openModal, modalError, mustConfirm, confirmModal, toast, checkedDoors, lockNote } = App;
   const STATUS = { active: ['good', '有效'], pending: ['info', '未生效'], expired: ['off', '已過期'], recalled: ['off', '已收回'] };
   const QUICK = [['2h', '2 小時'], ['4h', '4 小時'], ['8h', '8 小時'], ['eod', '到當天 18:00'], ['1d', '1 天'], ['7d', '7 天']];
   let filter = 'live';
